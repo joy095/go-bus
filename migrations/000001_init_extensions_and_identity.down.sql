@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS refresh_tokens;
+DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS device_trust;
+DROP TABLE IF EXISTS devices;

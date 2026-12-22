@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Go-Bus WebSocket Tester</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 20px; background: #0f172a; color: #e2e8f0; }
+    h1 { margin: 0 0 16px; font-size: 1.35rem; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 1200px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 16px; }
+    label { display: block; font-size: 0.8rem; color: #94a3b8; margin: 10px 0 4px; }
+    input, textarea, select { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+    textarea { min-height: 150px; resize: vertical; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    button { padding: 8px 14px; border-radius: 6px; border: none; cursor: pointer; font-weight: 600; font-size: 0.85rem; }
+    .primary { background: #2563eb; color: #fff; }
+    .success { background: #16a34a; color: #fff; }
+    .danger { background: #dc2626; color: #fff; }
+    .secondary { background: #334155; color: #e2e8f0; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; margin-left: 10px; background: #475569; }
+    .status.connected { background: #16a34a; }
+    #log { height: 420px; overflow-y: auto; background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 10px; font-family: ui-monospace, monospace; font-size: 0.8rem; white-space: pre-wrap; word-break: break-word; }
+    .in { color: #4ade80; }
+    .out { color: #60a5fa; }
+    .err { color: #f87171; }
+    .sys { color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <h1>Go-Bus WebSocket Tester <span id="statusBadge" class="status">DISCONNECTED</span></h1>
+  <div class="grid">
+    <div class="card">
+      <label>Base HTTP URL (for optional auto-ticket fetch)</label>
+      <input id="httpUrl" value="http://localhost:8080" />
+
+      <label>WebSocket URL (without ticket query)</label>
+      <input id="wsBaseUrl" value="ws://localhost:8080/v1/ws" />
+
+      <label>Device Access Token (optional; needed only for location_report)</label>
+      <input id="bearerToken" placeholder="Paste anonymous_device access_token (optional)" />
+
+      <label>Single-Use WS Ticket (from POST /v1/ws/ticket — 30s TTL)</label>
+      <input id="wsTicket" placeholder="Paste ticket here or click Fetch Ticket" />
+
+      <div class="row">
+        <button class="secondary" onclick="fetchTicket()">1. Fetch Ticket</button>
+        <button id="connectBtn" class="success" onclick="connectWS()">2. Connect</button>
+        <button id="disconnectBtn" class="danger" onclick="disconnectWS()" disabled>Disconnect</button>
+      </div>
+
+      <label>Load Preset Message</label>
+      <div class="row">
+        <button class="secondary" onclick="loadPreset('sub_bus')">Subscribe Bus</button>
+        <button class="secondary" onclick="loadPreset('sub_route')">Subscribe Route</button>
+        <button class="secondary" onclick="loadPreset('unsub')">Unsubscribe</button>
+        <button class="secondary" onclick="loadPreset('location')">Location Report</button>
+      </div>
+
+      <label>JSON Payload</label>
+      <textarea id="payload"></textarea>
+
+      <div class="row">
+        <button id="sendBtn" class="primary" onclick="sendMessage()" disabled>Send JSON Frame</button>
+        <button class="secondary" onclick="clearLog()">Clear Log</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <label style="margin-top:0">Live WebSocket Log</label>
+      <div id="log"></div>
+    </div>
+  </div>
+
+  <script>
+    let ws = null;
+    const presets = {
+      sub_bus: {
+        type: "subscribe",
+        request_id: "req-sub-bus-1",
+        topic: "bus",
+        id: "00000000-0000-0000-0000-000000000003"
+      },
+      sub_route: {
+        type: "subscribe",
+        request_id: "req-sub-route-1",
+        topic: "route",
+        id: "00000000-0000-0000-0000-000000000001"
+      },
+      unsub: {
+        type: "unsubscribe",
+        request_id: "req-unsub-1",
+        topic: "bus",
+        id: "00000000-0000-0000-0000-000000000003"
+      },
+      location: {
+        type: "location_report",
+        request_id: "req-loc-1",
+        bus_id: "00000000-0000-0000-0000-000000000003",
+        lat: 12.9352,
+        lng: 77.6387,
+        accuracy_m: 12.5,
+        client_timestamp: new Date().toISOString()
+      }
+    };
+
+    function loadPreset(key) {
+      if (key === "location") presets.location.client_timestamp = new Date().toISOString();
+      document.getElementById("payload").value = JSON.stringify(presets[key], null, 2);
+    }
+    loadPreset("sub_bus");
+
+    function appendLog(cls, prefix, text) {
+      const el = document.getElementById("log");
+      const time = new Date().toISOString().split("T")[1].slice(0, 12);
+      const line = document.createElement("div");
+      line.className = cls;
+      line.textContent = `[${time}] ${prefix} ${text}`;
+      el.appendChild(line);
+      el.scrollTop = el.scrollHeight;
+    }
+
+    function clearLog() { document.getElementById("log").innerHTML = ""; }
+
+    function setConnected(connected) {
+      const badge = document.getElementById("statusBadge");
+      badge.textContent = connected ? "CONNECTED" : "DISCONNECTED";
+      badge.className = connected ? "status connected" : "status";
+      document.getElementById("connectBtn").disabled = connected;
+      document.getElementById("disconnectBtn").disabled = !connected;
+      document.getElementById("sendBtn").disabled = !connected;
+    }
+
+    async function fetchTicket() {
+      const base = document.getElementById("httpUrl").value.replace(/\/$/, "");
+      const token = document.getElementById("bearerToken").value.trim();
+      const headers = {};
+      if (token) headers["Authorization"] = "Bearer " + token;
+      try {
+        const res = await fetch(`${base}/v1/ws/ticket`, { method: "POST", headers });
+        const data = await res.json();
+        if (!res.ok) throw new Error(JSON.stringify(data));
+        document.getElementById("wsTicket").value = data.ticket;
+        appendLog("sys", "TICKET", `Issued (expires in ${data.expires_in}s)`);
+      } catch (e) {
+        appendLog("err", "TICKET ERR", `${e.message} (If blocked by CORS, run POST /v1/ws/ticket in Postman and paste the ticket above.)`);
+      }
+    }
+
+    function connectWS() {
+      const base = document.getElementById("wsBaseUrl").value.trim();
+      const ticket = document.getElementById("wsTicket").value.trim();
+      if (!ticket) {
+        appendLog("err", "ERROR", "Enter or fetch a single-use WS ticket first.");
+        return;
+      }
+      const url = `${base}?ticket=${encodeURIComponent(ticket)}`;
+      appendLog("sys", "CONNECT", url);
+      ws = new WebSocket(url);
+      ws.onopen = () => {
+        setConnected(true);
+        appendLog("sys", "OPEN", "WebSocket connected (101 Switching Protocols)");
+      };
+      ws.onmessage = (ev) => appendLog("in", "RECV <-", ev.data);
+      ws.onerror = () => appendLog("err", "ERROR", "WebSocket error (check server logs, ticket expiry, or WS_ORIGIN_PATTERNS)");
+      ws.onclose = (ev) => {
+        setConnected(false);
+        appendLog("sys", "CLOSE", `Code ${ev.code} ${ev.reason || ""}`);
+      };
+    }
+
+    function disconnectWS() {
+      if (ws) ws.close(1000, "client disconnect");
+    }
+
+    function sendMessage() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const raw = document.getElementById("payload").value.trim();
+      try {
+        JSON.parse(raw);
+      } catch (e) {
+        appendLog("err", "INVALID JSON", e.message);
+        return;
+      }
+      ws.send(raw);
+      appendLog("out", "SEND ->", raw);
+    }
+  </script>
+</body>
+</html>

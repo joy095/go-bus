@@ -1,0 +1,1478 @@
+{
+  "info": {
+    "name": "Go-Bus Tracker API (HTTP)",
+    "description": "Complete HTTP API collection for the Crowdsourced Live Bus Tracker API (PostgreSQL-only mode). Includes probes, identity/auth, public catalog, verified-user catalog mutations, anonymous device voting/flagging/location reporting, WebSocket ticket/upgrade, and moderator/admin endpoints.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_postman_id": "e08de27d-f608-4718-b42a-17592c606663"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "ws_url",
+      "value": "ws://localhost:8080"
+    },
+    {
+      "key": "device_access_token",
+      "value": ""
+    },
+    {
+      "key": "device_refresh_token",
+      "value": ""
+    },
+    {
+      "key": "user_access_token",
+      "value": ""
+    },
+    {
+      "key": "user_refresh_token",
+      "value": ""
+    },
+    {
+      "key": "admin_access_token",
+      "value": ""
+    },
+    {
+      "key": "ws_ticket",
+      "value": ""
+    },
+    {
+      "key": "route_id",
+      "value": "00000000-0000-0000-0000-000000000001"
+    },
+    {
+      "key": "stop_id",
+      "value": "00000000-0000-0000-0000-000000000002"
+    },
+    {
+      "key": "bus_id",
+      "value": "00000000-0000-0000-0000-000000000003"
+    },
+    {
+      "key": "device_id",
+      "value": "00000000-0000-0000-0000-000000000004"
+    },
+    {
+      "key": "flag_id",
+      "value": "00000000-0000-0000-0000-000000000005"
+    },
+    {
+      "key": "user_id",
+      "value": "11111111-1111-4111-8111-111111111111"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Probes & Metrics",
+      "item": [
+        {
+          "name": "Liveness Probe",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/healthz",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "healthz"
+              ]
+            },
+            "description": "Returns 200 OK if the process is alive."
+          },
+          "response": []
+        },
+        {
+          "name": "Readiness Probe (PostgreSQL)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/readyz",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "readyz"
+              ]
+            },
+            "description": "Pings PostgreSQL and returns 200 ready or 503 not_ready."
+          },
+          "response": []
+        },
+        {
+          "name": "Prometheus Metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/metrics",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "metrics"
+              ]
+            },
+            "description": "Prometheus exposition format metrics."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Identity & Auth",
+      "item": [
+        {
+          "name": "Register Anonymous Device",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/devices/register",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "devices",
+                "register"
+              ]
+            },
+            "description": "Registers an anonymous device (no PII). Use attestation_provider: none | play_integrity | app_attest. Rate limit: 10/hr per IP.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"attestation_provider\": \"none\",\n  \"attestation_token\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.access_token) pm.collectionVariables.set('device_access_token', data.access_token);",
+                  "  if (data.refresh_token) pm.collectionVariables.set('device_refresh_token', data.refresh_token);",
+                  "  if (data.device_id) pm.collectionVariables.set('device_id', data.device_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Refresh Access Token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/auth/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "Rotates refresh token and returns a new 15m access JWT. Works for both device and user refresh tokens. Rate limit: 30/hr per IP.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{device_refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.device_id) {",
+                  "    pm.collectionVariables.set('device_access_token', data.access_token);",
+                  "    pm.collectionVariables.set('device_refresh_token', data.refresh_token);",
+                  "  } else if (data.user_id) {",
+                  "    pm.collectionVariables.set('user_access_token', data.access_token);",
+                  "    pm.collectionVariables.set('user_refresh_token', data.refresh_token);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "OAuth Start (Google / Apple)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/auth/oauth/google/start",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "auth",
+                "oauth",
+                "google",
+                "start"
+              ]
+            },
+            "description": "Starts OAuth flow and returns a nonce. Replace 'google' with 'apple' for Apple Sign-In. Rate limit: 20/hr per IP."
+          },
+          "response": []
+        },
+        {
+          "name": "OAuth Callback (Google / Apple)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/auth/oauth/google/callback",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "auth",
+                "oauth",
+                "google",
+                "callback"
+              ]
+            },
+            "description": "Exchanges a Google or Apple ID token for a verified_user session JWT. Rate limit: 20/hr per IP.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_token\": \"REPLACE_WITH_PROVIDER_ID_TOKEN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.access_token) pm.collectionVariables.set('user_access_token', data.access_token);",
+                  "  if (data.refresh_token) pm.collectionVariables.set('user_refresh_token', data.refresh_token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Delete My Account / Device (GDPR Erasure)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "me"
+              ]
+            },
+            "description": "Deletes the authenticated device or user account and erases raw location reports. Accepts device, user, moderator, or admin JWT. Rate limit: 5/hr per subject.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{device_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Public Transit Catalog (Read)",
+      "item": [
+        {
+          "name": "List Routes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/routes?status=active&limit=50&offset=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "active"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Lists routes. status: active | pending. Rate limit: 120/min per IP."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Route Details",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/routes/{{route_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}"
+              ]
+            },
+            "description": "Returns route metadata, GeoJSON LineString path, ordered stops, and destination (final active stop)."
+          },
+          "response": []
+        },
+        {
+          "name": "List Buses by Route",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/routes/{{route_id}}/buses?status=active",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "buses"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "active"
+                }
+              ]
+            },
+            "description": "Lists buses on a route along with their latest anonymized published position."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Bus Details",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/buses/{{bus_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "buses",
+                "{{bus_id}}"
+              ]
+            },
+            "description": "Returns bus details and latest anonymized published position."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4. Verified User Catalog Mutations",
+      "item": [
+        {
+          "name": "Create Pending Route",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/routes",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes"
+              ]
+            },
+            "description": "Creates a pending route (GeoJSON [lng, lat] coordinates, 2..2000 points). Requires verified_user/moderator/admin JWT. Rate limit: 5/24h per user.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"500D\",\n  \"name\": \"Silk Board to Hebbal Express\",\n  \"path\": {\n    \"type\": \"LineString\",\n    \"coordinates\": [\n      [\n        77.6229,\n        12.9177\n      ],\n      [\n        77.6387,\n        12.9352\n      ],\n      [\n        77.6412,\n        12.9716\n      ],\n      [\n        77.597,\n        13.0358\n      ]\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.id) pm.collectionVariables.set('route_id', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Update Pending Route",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/routes/{{route_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}"
+              ]
+            },
+            "description": "Updates a pending route (owner or moderator/admin). Rate limit: 20/hr per user.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"500D\",\n  \"name\": \"Silk Board to Hebbal Ring Road Express\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add Pending Stop to Route",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/routes/{{route_id}}/stops",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "stops"
+              ]
+            },
+            "description": "Adds a pending stop to a route. Requires verified_user+. Rate limit: 5/24h per user.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Silk Board Junction\",\n  \"lat\": 12.9177,\n  \"lng\": 77.6229,\n  \"sequence_order\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.id) pm.collectionVariables.set('stop_id', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Update Pending Stop",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/stops/{{stop_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "stops",
+                "{{stop_id}}"
+              ]
+            },
+            "description": "Updates a pending stop (owner or moderator/admin). Rate limit: 20/hr per user.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Central Silk Board\",\n  \"lat\": 12.9178,\n  \"lng\": 77.623,\n  \"sequence_order\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Pending Bus on Route",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/routes/{{route_id}}/buses",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "routes",
+                "{{route_id}}",
+                "buses"
+              ]
+            },
+            "description": "Creates a pending bus on a route. Requires verified_user+. Rate limit: 5/24h per user.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"label\": \"KA-01-F-5001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.id) pm.collectionVariables.set('bus_id', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Update Pending Bus",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/buses/{{bus_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "buses",
+                "{{bus_id}}"
+              ]
+            },
+            "description": "Updates a pending bus (owner or moderator/admin). Rate limit: 20/hr per user.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"label\": \"KA-01-FA-5001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "5. Anonymous Device Actions (Votes, Flags, Live Location)",
+      "item": [
+        {
+          "name": "Cast Vote on Pending Catalog Item",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/votes",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "votes"
+              ]
+            },
+            "description": "Confirm or reject a pending route, stop, or bus. target_type: route | stop | bus; vote: confirm | reject. Requires anonymous_device JWT (+ attestation in prod). Rate limit: 30/hr device, 100/hr IP.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{device_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"target_type\": \"route\",\n  \"target_id\": \"{{route_id}}\",\n  \"vote\": \"confirm\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Flag / Report Catalog Item",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/flags",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "flags"
+              ]
+            },
+            "description": "Flags a catalog item. target_type: route | stop | bus; reason: spam | duplicate | inaccurate | offensive | other. Rate limit: 20/hr device, 60/hr IP.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{device_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"target_type\": \"route\",\n  \"target_id\": \"{{route_id}}\",\n  \"reason\": \"inaccurate\",\n  \"details\": \"Route polyline deviates near Marathahalli bridge.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.id) pm.collectionVariables.set('flag_id', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Submit Live Bus Location Report",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/buses/{{bus_id}}/locations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "buses",
+                "{{bus_id}}",
+                "locations"
+              ]
+            },
+            "description": "Submits a GPS report for an active bus. Validates corridor (<=50m), accuracy (<=50m), implied speed (<=120km/h), and consensus. Returns 202 Accepted. Rate limit: 1 req / 3s per device.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{device_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lat\": 12.9352,\n  \"lng\": 77.6387,\n  \"accuracy_m\": 12.5,\n  \"client_timestamp\": \"2026-12-21T17:25:00Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "6. WebSocket Handshake",
+      "item": [
+        {
+          "name": "Issue Single-Use WebSocket Ticket",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/ws/ticket",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "ws",
+                "ticket"
+              ]
+            },
+            "description": "Issues a single-use WS upgrade ticket (default TTL 30s). Auth header is optional: omit for public read-only subscription, or send anonymous_device Bearer JWT to also allow sending location_report frames over WS. Rate limit: 20/min per IP.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{device_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.ticket) pm.collectionVariables.set('ws_ticket', data.ticket);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "WebSocket Upgrade Endpoint (Use WS Client)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "http://localhost:8080"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/ws?ticket={{ws_ticket}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "ws"
+              ],
+              "query": [
+                {
+                  "key": "ticket",
+                  "value": "{{ws_ticket}}"
+                }
+              ]
+            },
+            "description": "Upgrades to WebSocket (101 Switching Protocols) using the single-use ticket. Connect via Postman WebSocket tab or wscat: ws://localhost:8080/v1/ws?ticket={{ws_ticket}}. See go-bus-websocket-collection.json for all inbound/outbound JSON frames."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "7. Moderator & Admin",
+      "item": [
+        {
+          "name": "Approve Pending Item",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/moderation/route/{{route_id}}/approve",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "moderation",
+                "route",
+                "{{route_id}}",
+                "approve"
+              ]
+            },
+            "description": "Approves a pending catalog item. Path :type is route | stop | bus. Requires moderator or admin JWT.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject Pending Item",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/moderation/route/{{route_id}}/reject",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "moderation",
+                "route",
+                "{{route_id}}",
+                "reject"
+              ]
+            },
+            "description": "Rejects a pending catalog item. Path :type is route | stop | bus.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Soft Delete Catalog Item",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/route/{{route_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "route",
+                "{{route_id}}"
+              ]
+            },
+            "description": "Soft-deletes a route, stop, or bus. Path :type is route | stop | bus.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Ban Device",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/devices/{{device_id}}/ban",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "devices",
+                "{{device_id}}",
+                "ban"
+              ]
+            },
+            "description": "Bans a device and revokes refresh tokens. Omit duration_hours or set 0 for permanent ban (max 8760).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Automated GPS spoofing detected across multiple routes\",\n  \"duration_hours\": 168\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unban Device",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/devices/{{device_id}}/ban",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "devices",
+                "{{device_id}}",
+                "ban"
+              ]
+            },
+            "description": "Revokes an active device ban.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Ban User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/users/{{user_id}}/ban",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "users",
+                "{{user_id}}",
+                "ban"
+              ]
+            },
+            "description": "Bans a user account, blocks all catalog mutations immediately, and revokes refresh tokens.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Repeated spam route submissions\",\n  \"duration_hours\": 168\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unban User",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/users/{{user_id}}/ban",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "users",
+                "{{user_id}}",
+                "ban"
+              ]
+            },
+            "description": "Revokes an active user ban.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Quarantine Bus",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/buses/{{bus_id}}/quarantine",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "buses",
+                "{{bus_id}}",
+                "quarantine"
+              ]
+            },
+            "description": "Freezes bus position and ignores incoming location reports.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Coordinated spoofing attack on bus\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unquarantine Bus",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/buses/{{bus_id}}/quarantine",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "buses",
+                "{{bus_id}}",
+                "quarantine"
+              ]
+            },
+            "description": "Lifts quarantine on a bus.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Rejected Location Report Stats",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/stats/rejected-reports?hours=24",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "stats",
+                "rejected-reports"
+              ],
+              "query": [
+                {
+                  "key": "hours",
+                  "value": "24"
+                }
+              ]
+            },
+            "description": "Returns aggregated counts of rejected location reports by reason over the last N hours (1..168, default 24).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Moderation Flags",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/flags?status=open&limit=50",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "flags"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "open"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            },
+            "description": "Lists moderation flags (status: open | resolved | dismissed).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Resolve / Dismiss Flag",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/flags/{{flag_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "flags",
+                "{{flag_id}}"
+              ]
+            },
+            "description": "Resolves or dismisses a flag. status: resolved | dismissed.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"resolved\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Admin Audit Logs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/admin/audit-logs?limit=100",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "audit-logs"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            },
+            "description": "Returns recent moderator/admin audit log entries.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

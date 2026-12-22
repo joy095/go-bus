@@ -1,0 +1,154 @@
+{
+  "name": "Go-Bus Tracker API (WebSocket)",
+  "version": "1.0.0",
+  "connection": {
+    "step_1_issue_ticket": {
+      "method": "POST",
+      "url": "{{base_url}}/v1/ws/ticket",
+      "headers": {
+        "Authorization": "Bearer {{device_access_token}} (optional; required only if sending location_report frames)"
+      },
+      "response_201": {
+        "ticket": "<opaque-single-use-ticket>",
+        "expires_in": 30
+      }
+    },
+    "step_2_connect": {
+      "url": "{{ws_url}}/v1/ws?ticket={{ws_ticket}}",
+      "headers": {
+        "Origin": "http://localhost:8080"
+      },
+      "notes": [
+        "Tickets are single-use and expire after WS_TICKET_TTL (default 30s).",
+        "In production (APP_ENV=production), WSS (TLS / X-Forwarded-Proto: https) and matching WS_ORIGIN_PATTERNS are enforced.",
+        "Max inbound message size: 4096 bytes.",
+        "Heartbeat: server sends WebSocket Ping every 30s; client must reply with Pong within 10s.",
+        "Connection limits: 10/IP, 3/device, 20 subscriptions/connection.",
+        "Inbound message rate limit: 10 messages / 10s per connection; location_report also enforces 1 report / 3s per device."
+      ]
+    }
+  },
+  "client_to_server_messages": [
+    {
+      "name": "Subscribe to Bus Live Position",
+      "payload": {
+        "type": "subscribe",
+        "request_id": "req-sub-bus-1",
+        "topic": "bus",
+        "id": "00000000-0000-0000-0000-000000000003"
+      }
+    },
+    {
+      "name": "Subscribe to Entire Route Live Positions",
+      "payload": {
+        "type": "subscribe",
+        "request_id": "req-sub-route-1",
+        "topic": "route",
+        "id": "00000000-0000-0000-0000-000000000001"
+      }
+    },
+    {
+      "name": "Unsubscribe from Bus or Route",
+      "payload": {
+        "type": "unsubscribe",
+        "request_id": "req-unsub-1",
+        "topic": "bus",
+        "id": "00000000-0000-0000-0000-000000000003"
+      }
+    },
+    {
+      "name": "Submit Live Location Report (Requires Device-Authenticated Ticket)",
+      "payload": {
+        "type": "location_report",
+        "request_id": "req-loc-1",
+        "bus_id": "00000000-0000-0000-0000-000000000003",
+        "lat": 12.9352,
+        "lng": 77.6387,
+        "accuracy_m": 12.5,
+        "client_timestamp": "2026-12-21T17:25:00Z"
+      }
+    }
+  ],
+  "server_to_client_messages": [
+    {
+      "name": "Subscribed Ack",
+      "payload": {
+        "type": "subscribed",
+        "request_id": "req-sub-bus-1",
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Unsubscribed Ack",
+      "payload": {
+        "type": "unsubscribed",
+        "request_id": "req-unsub-1",
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Location Report Ack",
+      "payload": {
+        "type": "report_ack",
+        "request_id": "req-loc-1",
+        "status": "accepted",
+        "publication_state": "published"
+      },
+      "publication_state_values": [
+        "published",
+        "provisional",
+        "quarantined"
+      ]
+    },
+    {
+      "name": "Live Bus Position Broadcast (Anonymized)",
+      "payload": {
+        "type": "bus_position",
+        "bus_id": "00000000-0000-0000-0000-000000000003",
+        "route_id": "00000000-0000-0000-0000-000000000001",
+        "lat": 12.9352,
+        "lng": 77.6387,
+        "speed_mps": 8.4,
+        "route_fraction": 0.42,
+        "confidence": "normal",
+        "reporter_count": 3,
+        "updated_at": "2026-12-21T17:25:01Z"
+      },
+      "confidence_values": [
+        "low_confidence",
+        "normal",
+        "high"
+      ]
+    },
+    {
+      "name": "Error Frame",
+      "payload": {
+        "type": "error",
+        "request_id": "req-loc-1",
+        "code": "RATE_LIMITED",
+        "message": "Location report rate limit exceeded.",
+        "retry_after_seconds": 3
+      },
+      "error_codes": [
+        "INVALID_JSON",
+        "UNKNOWN_TYPE",
+        "INVALID_TOPIC",
+        "SUBSCRIBE_FAILED",
+        "MAX_SUBSCRIPTIONS",
+        "UNAUTHORIZED",
+        "ATTESTATION_REQUIRED",
+        "VALIDATION_ERROR",
+        "RATE_LIMITED",
+        "BANNED",
+        "NOT_FOUND",
+        "OFF_ROUTE",
+        "LOW_ACCURACY",
+        "EXCESSIVE_SPEED",
+        "IMPLAUSIBLE_MOVEMENT",
+        "BUS_QUARANTINED",
+        "BUS_INACTIVE",
+        "IP_BUS_DEVICE_CAP"
+      ]
+    }
+  ]
+}

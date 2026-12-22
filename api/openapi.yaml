@@ -1,0 +1,329 @@
+openapi: 3.1.0
+info:
+  title: Crowdsourced Live Bus Tracker API
+  version: 1.0.0
+  description: >
+    Privacy-preserving, Sybil-resistant live bus tracking backend with anonymous device trust tiers,
+    community-moderated route/stop catalogs, and ticket-authenticated WebSocket streaming.
+servers:
+  - url: https://api.bustracker.example
+    description: Production (TLS/WSS terminated at reverse proxy)
+  - url: http://localhost:8080
+    description: Local development
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+    AuthTokenResponse:
+      type: object
+      properties:
+        device_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        role: { type: string, enum: [anonymous_device, verified_user, moderator, admin] }
+        tier: { type: string, enum: [new, established, trusted] }
+        attested: { type: boolean }
+        access_token: { type: string }
+        expires_in: { type: integer }
+        refresh_token: { type: string }
+    PublishedPosition:
+      type: object
+      description: Strictly anonymized bus position; never contains device_id or user_id.
+      properties:
+        bus_id: { type: string, format: uuid }
+        route_id: { type: string, format: uuid }
+        lat: { type: number }
+        lng: { type: number }
+        speed_mps: { type: number }
+        route_fraction: { type: number }
+        confidence: { type: string, enum: [low_confidence, normal, high] }
+        reporter_count: { type: integer }
+        updated_at: { type: string, format: date-time }
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      responses:
+        '200': { description: OK }
+  /readyz:
+    get:
+      summary: Readiness probe (PostgreSQL)
+      responses:
+        '200': { description: Ready }
+        '503': { description: Dependency unavailable }
+  /metrics:
+    get:
+      summary: Prometheus metrics scrape endpoint
+      responses:
+        '200': { description: Prometheus exposition text }
+  /v1/devices/register:
+    post:
+      summary: Register anonymous device with optional/required attestation
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                attestation_provider: { type: string, enum: [none, play_integrity, app_attest] }
+                attestation_token: { type: string }
+      responses:
+        '201':
+          description: Registered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthTokenResponse' }
+        '403': { description: Attestation required }
+        '429': { description: Rate limited (Retry-After set) }
+  /v1/auth/refresh:
+    post:
+      summary: Rotate refresh token and issue a new 15m access JWT
+      responses:
+        '200':
+          description: Refreshed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthTokenResponse' }
+        '401': { description: Invalid, expired, or reused token }
+  /v1/auth/oauth/{provider}/start:
+    get:
+      summary: Start Google or Apple OAuth flow
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, enum: [google, apple] }
+      responses:
+        '200': { description: Nonce issued }
+  /v1/auth/oauth/{provider}/callback:
+    post:
+      summary: Exchange Google/Apple ID token for verified_user session
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, enum: [google, apple] }
+      responses:
+        '200': { description: Authenticated }
+  /v1/me:
+    delete:
+      summary: Delete current anonymous device or user account and raw location data
+      security: [{ BearerAuth: [] }]
+      responses:
+        '204': { description: Deleted }
+  /v1/routes:
+    get:
+      summary: List routes (active by default)
+      responses:
+        '200': { description: Route list }
+    post:
+      summary: Create pending route (verified_user+)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '201': { description: Pending route created }
+        '409': { description: Duplicate route nearby }
+  /v1/routes/{id}:
+    get:
+      summary: Get route with GeoJSON polyline, active ordered stops, and destination
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: include_pending, in: query, required: false, schema: { type: boolean }, description: "Moderator/admin only: include pending stops" }
+      responses:
+        '200': { description: Route detail }
+    patch:
+      summary: Update pending route (owner or moderator/admin)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Updated }
+  /v1/routes/{id}/stops:
+    post:
+      summary: Add pending stop to a route (verified_user+)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Pending stop created }
+  /v1/stops/{id}:
+    patch:
+      summary: Update pending stop (owner or moderator/admin)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Updated }
+  /v1/routes/{id}/buses:
+    get:
+      summary: List buses on a route with latest anonymized live positions
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Bus list }
+    post:
+      summary: Create pending bus on a route (verified_user+)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Pending bus created }
+  /v1/buses/{id}:
+    get:
+      summary: Get bus details and latest published position
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Bus detail }
+    patch:
+      summary: Update pending bus (owner or moderator/admin)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Updated }
+  /v1/buses/{id}/locations:
+    post:
+      summary: Submit live location report (anonymous_device; attested in prod)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '202': { description: Accepted (published, provisional, or quarantined) }
+        '422': { description: Rejected by kinematic/corridor validation }
+        '429': { description: Rate limited }
+  /v1/votes:
+    post:
+      summary: Confirm or reject a pending route, stop, or bus (anonymous_device)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '201': { description: Vote recorded }
+        '409': { description: Duplicate vote by device }
+  /v1/flags:
+    post:
+      summary: Report/flag spam, duplicate, or inaccurate catalog item
+      security: [{ BearerAuth: [] }]
+      responses:
+        '201': { description: Flag created }
+  /v1/ws/ticket:
+    post:
+      summary: Issue short-lived single-use WebSocket upgrade ticket
+      responses:
+        '201': { description: Ticket issued }
+  /v1/ws:
+    get:
+      summary: Upgrade to WebSocket using single-use ticket query parameter
+      parameters:
+        - { name: ticket, in: query, required: true, schema: { type: string } }
+      responses:
+        '101': { description: Switching Protocols }
+  /v1/admin/moderation/{type}/{id}/approve:
+    post:
+      summary: Moderator/admin approve catalog item
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: type, in: path, required: true, schema: { type: string, enum: [route, stop, bus] } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Approved }
+  /v1/admin/moderation/{type}/{id}/reject:
+    post:
+      summary: Moderator/admin reject catalog item
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: type, in: path, required: true, schema: { type: string, enum: [route, stop, bus] } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Rejected }
+  /v1/admin/{type}/{id}:
+    delete:
+      summary: Soft delete catalog item (moderator/admin)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: type, in: path, required: true, schema: { type: string, enum: [route, stop, bus] } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Soft deleted }
+  /v1/admin/devices/{id}/ban:
+    post:
+      summary: Ban device and revoke refresh tokens
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Banned }
+    delete:
+      summary: Revoke active device ban
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Unbanned }
+  /v1/admin/users/{id}/ban:
+    post:
+      summary: Ban user account, block catalog writes, and revoke refresh tokens
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Banned }
+    delete:
+      summary: Revoke active user ban
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Unbanned }
+  /v1/admin/buses/{id}/quarantine:
+    post:
+      summary: Quarantine bus (freeze and ignore incoming reports)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Quarantined }
+    delete:
+      summary: Lift bus quarantine
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Unquarantined }
+  /v1/admin/stats/rejected-reports:
+    get:
+      summary: Aggregated rejected location report counts by reason
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Stats }
+  /v1/admin/flags:
+    get:
+      summary: List moderation flags
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Flag list }
+  /v1/admin/flags/{id}:
+    patch:
+      summary: Resolve or dismiss flag
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Resolved }
+  /v1/admin/audit-logs:
+    get:
+      summary: List moderator/admin audit log entries
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Audit logs }

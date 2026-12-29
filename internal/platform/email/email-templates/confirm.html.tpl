@@ -1,0 +1,1 @@
+<!doctype html><html><body><h2>Verify your Bus Tracker account</h2>{{if .otp}}<p>Your verification code is <strong>{{.otp}}</strong>. It expires in 10 minutes.</p>{{end}}<p>Confirm your email address using this link:</p><p><a href="{{.url}}">Verify email address</a></p><p>If you did not create this account, ignore this email.</p></body></html>

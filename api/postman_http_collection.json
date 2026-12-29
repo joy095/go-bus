@@ -231,29 +231,7 @@
           "response": []
         },
         {
-          "name": "OAuth Start (Google / Apple)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{base_url}}/v1/auth/oauth/google/start",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "v1",
-                "auth",
-                "oauth",
-                "google",
-                "start"
-              ]
-            },
-            "description": "Starts OAuth flow and returns a nonce. Replace 'google' with 'apple' for Apple Sign-In. Rate limit: 20/hr per IP."
-          },
-          "response": []
-        },
-        {
-          "name": "OAuth Callback (Google / Apple)",
+          "name": "Register",
           "request": {
             "method": "POST",
             "header": [
@@ -262,45 +240,102 @@
                 "value": "application/json"
               }
             ],
-            "url": {
-              "raw": "{{base_url}}/v1/auth/oauth/google/callback",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "v1",
-                "auth",
-                "oauth",
-                "google",
-                "callback"
-              ]
-            },
-            "description": "Exchanges a Google or Apple ID token for a verified_user session JWT. Rate limit: 20/hr per IP.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"id_token\": \"REPLACE_WITH_PROVIDER_ID_TOKEN\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+              "raw": "{\n  \"email\": \"rider@example.com\",\n  \"password\": \"StrongPass!2026\",\n  \"confirm_password\": \"StrongPass!2026\"\n}"
+            },
+            "url": "{{base_url}}/v1/auth/register"
           },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (pm.response.code === 200) {",
-                  "  const data = pm.response.json();",
-                  "  if (data.access_token) pm.collectionVariables.set('user_access_token', data.access_token);",
-                  "  if (data.refresh_token) pm.collectionVariables.set('user_refresh_token', data.refresh_token);",
-                  "}"
-                ]
+          "response": []
+        },
+        {
+          "name": "Request Email Code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
               }
-            }
-          ],
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"rider@example.com\"\n}"
+            },
+            "url": "{{base_url}}/v1/auth/otp/request"
+          },
+          "response": []
+        },
+        {
+          "name": "Verify Email Code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"rider@example.com\",\n  \"code\": \"000000\"\n}"
+            },
+            "url": "{{base_url}}/v1/auth/otp/verify"
+          },
+          "response": []
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"rider@example.com\",\n  \"password\": \"StrongPass!2026\"\n}"
+            },
+            "url": "{{base_url}}/v1/auth/login"
+          },
+          "response": []
+        },
+        {
+          "name": "Recover Password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"rider@example.com\"\n}"
+            },
+            "url": "{{base_url}}/v1/auth/recover"
+          },
+          "response": []
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}"
+            },
+            "url": "{{base_url}}/v1/auth/logout"
+          },
           "response": []
         },
         {

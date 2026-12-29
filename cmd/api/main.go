@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -12,19 +13,27 @@ import (
 	"github.com/bus-tracker/api/internal/config"
 	"github.com/bus-tracker/api/internal/platform/attest"
 	"github.com/bus-tracker/api/internal/platform/auth"
+	"github.com/bus-tracker/api/internal/platform/email"
 	"github.com/bus-tracker/api/internal/platform/logger"
 	"github.com/bus-tracker/api/internal/platform/metrics"
 	"github.com/bus-tracker/api/internal/platform/pubsub"
 	"github.com/bus-tracker/api/internal/platform/ratelimit"
 	"github.com/bus-tracker/api/internal/repository/postgres"
 	"github.com/bus-tracker/api/internal/service"
+	"github.com/bus-tracker/api/internal/transport/http/authflow"
 	"github.com/bus-tracker/api/internal/transport/http/handler"
 	"github.com/bus-tracker/api/internal/transport/http/router"
 	"github.com/bus-tracker/api/internal/transport/ws"
+	"github.com/aarondl/authboss/v3"
+	"github.com/joho/godotenv"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 func main() {
+	if err := godotenv.Load(".env"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Fatalf("Failed to load .env: %v", err)
+	}
+
 	log := logger.New(os.Stdout, slog.LevelInfo)
 
 	cfg, err := config.Load()
@@ -63,16 +72,39 @@ func main() {
 	locationRepo := postgres.NewLocationRepo(pool)
 	adminRepo := postgres.NewAdminRepo(pool)
 
-	// Auth, OAuth & Attestation
+	// Auth & Attestation
 	jwtMgr := auth.NewJWTManager(cfg.Auth.JWTSigningKey, cfg.Auth.JWTIssuer, cfg.Auth.AccessTokenTTL)
-	oauthReg := auth.NewOAuthRegistry(
-		auth.NewGoogleVerifier(cfg.Auth.GoogleClientID),
-		auth.NewAppleVerifier(cfg.Auth.AppleClientID, nil),
-	)
 	attestVerifier := attest.NewCompositeVerifier(cfg.Auth.RequireAttestation, nil, nil)
 
 	// Services
-	authSvc := service.NewAuthService(cfg.Auth, deviceRepo, userRepo, adminRepo, jwtMgr, attestVerifier, oauthReg, nil)
+	authSvc := service.NewAuthService(cfg.Auth, deviceRepo, userRepo, adminRepo, jwtMgr, attestVerifier, nil)
+
+	// Email/password + OTP login
+	var mailer authboss.Mailer = email.DevMailer{}
+	if smtp := cfg.Auth.SMTP; smtp.Host != "" {
+		smtpMailer, err := email.NewMailer(smtp.Host, smtp.Port, smtp.Username, smtp.Password, smtp.From)
+		if err != nil {
+			log.Error("smtp setup failed", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		defer smtpMailer.Close()
+		mailer = smtpMailer
+	} else {
+		log.Warn("SMTP_HOST empty: emails, including codes and links, are written to the log")
+	}
+	authFlow, err := authflow.New(authflow.Dependencies{
+		Store:    postgres.NewAuthbossStore(pool),
+		OTPs:     postgres.NewOTPStore(pool),
+		Tokens:   authSvc,
+		Mailer:   mailer,
+		Renderer: email.NewEmailRenderer(),
+		RootURL:  cfg.Auth.RootURL,
+		From:     cfg.Auth.SMTP.From,
+	})
+	if err != nil {
+		log.Error("auth flow setup failed", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
 	catalogSvc := service.NewCatalogService(catalogRepo, adminRepo)
 	voteSvc := service.NewVoteService(voteRepo, deviceRepo, adminRepo, cfg.Votes.ApprovalTrustedVoters)
 	locationSvc := service.NewLocationService(cfg.Trust, catalogRepo, locationRepo, deviceRepo, adminRepo, liveStore, ps, appMetrics, nil)
@@ -97,6 +129,7 @@ func main() {
 		Catalog:      handler.NewCatalogHandler(catalogSvc, locationSvc),
 		VoteLocation: handler.NewVoteLocationHandler(voteSvc, locationSvc, adminSvc, cfg.Auth.IPHashSecret),
 		Admin:        handler.NewAdminHandler(adminSvc),
+		AuthFlow:     authFlow,
 		WS: handler.NewWSHandler(
 			cfg.WS,
 			cfg.IsProduction(),

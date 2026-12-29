@@ -4,8 +4,6 @@ import (
 	"net/http"
 
 	"github.com/bus-tracker/api/internal/domain/device"
-	"github.com/bus-tracker/api/internal/domain/user"
-	"github.com/bus-tracker/api/internal/platform/auth"
 	"github.com/bus-tracker/api/internal/service"
 	"github.com/bus-tracker/api/internal/transport/http/dto"
 	"github.com/bus-tracker/api/internal/transport/http/middleware"
@@ -77,48 +75,17 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-func (h *AuthHandler) OAuthStart(c *gin.Context) {
-	provider := user.OAuthProvider(c.Param("provider"))
-	if provider != user.ProviderGoogle && provider != user.ProviderApple {
-		dto.WriteError(c, http.StatusBadRequest, "INVALID_PROVIDER", "Supported providers are google and apple.")
-		return
-	}
-	nonce, err := auth.GenerateOpaqueToken(24)
-	if err != nil {
-		dto.WriteError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "Could not initialize OAuth flow.")
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"provider": provider,
-		"nonce":    nonce,
-	})
-}
-
-func (h *AuthHandler) OAuthCallback(c *gin.Context) {
-	provider := user.OAuthProvider(c.Param("provider"))
-	if provider != user.ProviderGoogle && provider != user.ProviderApple {
-		dto.WriteError(c, http.StatusBadRequest, "INVALID_PROVIDER", "Supported providers are google and apple.")
-		return
-	}
-	var req dto.OAuthCallbackRequest
+func (h *AuthHandler) Logout(c *gin.Context) {
+	var req dto.RefreshTokenRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		dto.WriteError(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "id_token is required.")
+		dto.WriteError(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Refresh token is required.")
 		return
 	}
-	pair, err := h.authSvc.LoginOAuth(c.Request.Context(), provider, req.IDToken)
-	if err != nil {
+	if err := h.authSvc.Logout(c.Request.Context(), req.RefreshToken); err != nil {
 		dto.WriteDomainError(c, err)
 		return
 	}
-	id := pair.SubjectID
-	c.JSON(http.StatusOK, dto.AuthTokenResponse{
-		UserID:       &id,
-		Role:         string(pair.Role),
-		Attested:     true,
-		AccessToken:  pair.AccessToken,
-		ExpiresIn:    pair.ExpiresInSec,
-		RefreshToken: pair.RefreshToken,
-	})
+	c.Status(http.StatusNoContent)
 }
 
 func (h *AuthHandler) DeleteMe(c *gin.Context) {

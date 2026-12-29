@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/bus-tracker/api/internal/domain"
@@ -18,23 +17,6 @@ type UserRepo struct {
 
 func NewUserRepo(pool *pgxpool.Pool) *UserRepo {
 	return &UserRepo{pool: pool}
-}
-
-func (r *UserRepo) UpsertOAuthUser(ctx context.Context, provider user.OAuthProvider, subject string) (user.User, error) {
-	var u user.User
-	err := r.pool.QueryRow(ctx, `
-		INSERT INTO users (oauth_provider, oauth_subject)
-		VALUES ($1, $2)
-		ON CONFLICT (oauth_provider, oauth_subject) WHERE deleted_at IS NULL
-		DO UPDATE SET oauth_subject = EXCLUDED.oauth_subject
-		RETURNING id, oauth_provider, oauth_subject, role, created_at, deleted_at
-	`, string(provider), subject).Scan(
-		&u.ID, &u.OAuthProvider, &u.OAuthSubject, &u.Role, &u.CreatedAt, &u.DeletedAt,
-	)
-	if err != nil {
-		return user.User{}, fmt.Errorf("upsert oauth user: %w", mapPGError(err))
-	}
-	return u, nil
 }
 
 func (r *UserRepo) GetByID(ctx context.Context, id uuid.UUID) (user.User, error) {
@@ -58,6 +40,10 @@ func (r *UserRepo) SoftDeleteUser(ctx context.Context, userID uuid.UUID) error {
 	defer tx.Rollback(ctx)
 
 	if _, err := tx.Exec(ctx, `DELETE FROM refresh_tokens WHERE subject_type = 'user' AND subject_id = $1`, userID); err != nil {
+		return mapPGError(err)
+	}
+	// Removes the email, password hash and pending code so the address can register again.
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_users WHERE user_id = $1`, userID); err != nil {
 		return mapPGError(err)
 	}
 	// Anonymize oauth_subject upon soft delete so the user can re-register cleanly and PII is erased.
@@ -155,5 +141,15 @@ func (r *UserRepo) RevokeAllRefreshTokens(ctx context.Context, subjectType strin
 		UPDATE refresh_tokens SET revoked_at = NOW()
 		WHERE subject_type = $1 AND subject_id = $2 AND revoked_at IS NULL
 	`, subjectType, subjectID)
+	return mapPGError(err)
+}
+// RevokeRefreshFamily ends the login session that the token belongs to.
+// Unknown tokens are not an error.
+func (r *UserRepo) RevokeRefreshFamily(ctx context.Context, tokenHash string) error {
+	_, err := r.pool.Exec(ctx, `
+		UPDATE refresh_tokens SET revoked_at = NOW()
+		WHERE revoked_at IS NULL
+		  AND family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = $1)
+	`, tokenHash)
 	return mapPGError(err)
 }

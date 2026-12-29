@@ -50,8 +50,16 @@ type AuthConfig struct {
 	RefreshTokenTTL    time.Duration
 	IPHashSecret       string
 	RequireAttestation bool
-	GoogleClientID     string
-	AppleClientID      string
+	RootURL            string // public API origin used in emailed links
+	SMTP               SMTPConfig
+}
+
+type SMTPConfig struct {
+	Host     string
+	Port     int
+	Username string
+	Password string
+	From     string
 }
 
 type TrustConfig struct {
@@ -117,8 +125,14 @@ func Load() (Config, error) {
 			RefreshTokenTTL:    getDuration("REFRESH_TOKEN_TTL", 30*24*time.Hour),
 			IPHashSecret:       os.Getenv("IP_HASH_SECRET"),
 			RequireAttestation: getBool("REQUIRE_ATTESTATION", defaultAttest),
-			GoogleClientID:     strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID")),
-			AppleClientID:      strings.TrimSpace(os.Getenv("APPLE_OAUTH_CLIENT_ID")),
+			RootURL:            strings.TrimRight(getEnv("AUTH_ROOT_URL", "http://localhost:8080"), "/"),
+			SMTP: SMTPConfig{
+				Host:     getEnv("SMTP_HOST", ""),
+				Port:     getInt("SMTP_PORT", 587),
+				Username: getEnv("SMTP_USERNAME", ""),
+				Password: os.Getenv("SMTP_PASSWORD"),
+				From:     getEnv("SMTP_FROM", "no-reply@example.com"),
+			},
 		},
 		Trust: TrustConfig{
 			MaxRouteDistanceM:    getFloat("LOCATION_MAX_ROUTE_DIST_M", 50.0),
@@ -183,6 +197,23 @@ func (c Config) Validate() error {
 	}
 	if c.Auth.AccessTokenTTL <= 0 || c.Auth.AccessTokenTTL > time.Hour {
 		errs = append(errs, errors.New("ACCESS_TOKEN_TTL must be between 1s and 1h"))
+	}
+	if smtp := c.Auth.SMTP; smtp.Host != "" {
+		if smtp.Username == "" || smtp.Password == "" {
+			errs = append(errs, errors.New("SMTP_USERNAME and SMTP_PASSWORD are required with SMTP_HOST"))
+		}
+		if smtp.Port < 1 || smtp.Port > 65535 {
+			errs = append(errs, errors.New("SMTP_PORT must be between 1 and 65535"))
+		}
+	}
+	if c.IsProduction() {
+		// Without SMTP the development mailer would write codes to the log.
+		if c.Auth.SMTP.Host == "" {
+			errs = append(errs, errors.New("SMTP_HOST is required in production"))
+		}
+		if !strings.HasPrefix(c.Auth.RootURL, "https://") {
+			errs = append(errs, errors.New("AUTH_ROOT_URL must be https in production"))
+		}
 	}
 	if c.DB.RetentionDays < 1 {
 		errs = append(errs, errors.New("LOCATION_RETENTION_DAYS must be >= 1"))

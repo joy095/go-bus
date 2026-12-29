@@ -21,11 +21,12 @@ type AuthDeviceStore interface {
 }
 
 type AuthUserStore interface {
-	UpsertOAuthUser(ctx context.Context, provider user.OAuthProvider, subject string) (user.User, error)
 	GetByID(ctx context.Context, id uuid.UUID) (user.User, error)
 	SoftDeleteUser(ctx context.Context, userID uuid.UUID) error
 	StoreRefreshToken(ctx context.Context, rt user.RefreshToken) (user.RefreshToken, error)
 	RotateRefreshToken(ctx context.Context, oldHash, newHash string, newExpiry time.Time) (user.RefreshToken, error)
+	RevokeRefreshFamily(ctx context.Context, tokenHash string) error
+	RevokeAllRefreshTokens(ctx context.Context, subjectType string, subjectID uuid.UUID) error
 }
 
 type AuthBanStore interface {
@@ -50,7 +51,6 @@ type AuthService struct {
 	bans    AuthBanStore
 	jwt     *auth.JWTManager
 	attest  attest.Verifier
-	oauth   *auth.OAuthRegistry
 	nowFn   func() time.Time
 }
 
@@ -61,7 +61,6 @@ func NewAuthService(
 	bans AuthBanStore,
 	jwtMgr *auth.JWTManager,
 	attestVerifier attest.Verifier,
-	oauthReg *auth.OAuthRegistry,
 	nowFn func() time.Time,
 ) *AuthService {
 	if nowFn == nil {
@@ -74,7 +73,6 @@ func NewAuthService(
 		bans:    bans,
 		jwt:     jwtMgr,
 		attest:  attestVerifier,
-		oauth:   oauthReg,
 		nowFn:   nowFn,
 	}
 }
@@ -102,13 +100,10 @@ func (s *AuthService) RegisterDevice(ctx context.Context, provider device.Attest
 	return s.issueTokenPair(ctx, "device", dev.ID, user.RoleAnonymousDevice, trust.Tier, dev.IsAttested(), uuid.New(), now)
 }
 
-func (s *AuthService) LoginOAuth(ctx context.Context, provider user.OAuthProvider, idToken string) (TokenPair, error) {
-	now := s.nowFn()
-	ident, err := s.oauth.Verify(ctx, provider, idToken)
-	if err != nil {
-		return TokenPair{}, err
-	}
-	u, err := s.users.UpsertOAuthUser(ctx, ident.Provider, ident.Subject)
+// LoginUser issues tokens for a user whose password or email code has already
+// been checked.
+func (s *AuthService) LoginUser(ctx context.Context, userID uuid.UUID) (TokenPair, error) {
+	u, err := s.users.GetByID(ctx, userID)
 	if err != nil {
 		return TokenPair{}, err
 	}
@@ -119,7 +114,17 @@ func (s *AuthService) LoginOAuth(ctx context.Context, provider user.OAuthProvide
 	if banned {
 		return TokenPair{}, domain.ErrBanned
 	}
-	return s.issueTokenPair(ctx, "user", u.ID, u.Role, "", true, uuid.New(), now)
+	return s.issueTokenPair(ctx, "user", u.ID, u.Role, "", true, uuid.New(), s.nowFn())
+}
+
+// Logout revokes the refresh token family. The access token lapses on its own.
+func (s *AuthService) Logout(ctx context.Context, rawRefreshToken string) error {
+	return s.users.RevokeRefreshFamily(ctx, auth.HashToken(rawRefreshToken))
+}
+
+// RevokeUserSessions ends every login of a user, e.g. after a password reset.
+func (s *AuthService) RevokeUserSessions(ctx context.Context, userID uuid.UUID) error {
+	return s.users.RevokeAllRefreshTokens(ctx, "user", userID)
 }
 
 func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (TokenPair, error) {
@@ -181,6 +186,15 @@ func (s *AuthService) DeleteMe(ctx context.Context, subjectType string, subjectI
 	if subjectType == "device" {
 		return s.devices.HardDeleteDeviceData(ctx, subjectID)
 	}
+	// Deleting frees the email, so a banned user must not be able to delete and
+	// register again.
+	banned, err := s.bans.IsBanned(ctx, "user", subjectID)
+	if err != nil {
+		return err
+	}
+	if banned {
+		return domain.ErrBanned
+	}
 	return s.users.SoftDeleteUser(ctx, subjectID)
 }
 
@@ -222,4 +236,4 @@ func (s *AuthService) issueTokenPair(
 		ExpiresInSec: int(s.jwt.AccessTTL().Seconds()),
 		RefreshToken: rawRefresh,
 	}, nil
-}
+}

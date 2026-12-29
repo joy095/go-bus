@@ -24,6 +24,7 @@ type OAuthProvider string
 const (
 	ProviderGoogle OAuthProvider = "google"
 	ProviderApple  OAuthProvider = "apple"
+	ProviderEmail  OAuthProvider = "email"
 )
 
 type User struct {
@@ -79,4 +80,4 @@ type AuditLog struct {
 	TargetID    uuid.UUID
 	Metadata    map[string]any
 	CreatedAt   time.Time
-}
+}

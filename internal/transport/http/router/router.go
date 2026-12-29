@@ -3,6 +3,7 @@ package router
 import (
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/bus-tracker/api/internal/config"
@@ -24,6 +25,7 @@ type Handlers struct {
 	VoteLocation *handler.VoteLocationHandler
 	Admin        *handler.AdminHandler
 	WS           *handler.WSHandler
+	AuthFlow     http.Handler // Authboss + email OTP, serves /v1/auth/*
 }
 
 func New(
@@ -56,6 +58,9 @@ func New(
 		middleware.BodyLimit(cfg.HTTP.MaxBodyBytes),
 	)
 
+	// Authboss sends browsers here after they open an emailed link.
+	r.GET("/", func(c *gin.Context) { c.String(http.StatusOK, "Return to the Bus Tracker app to continue.") })
+
 	// Probes & Metrics
 	r.GET("/healthz", h.Health.Healthz)
 	r.GET("/readyz", h.Health.Readyz)
@@ -68,7 +73,10 @@ func New(
 
 	polRegisterIP := ratelimit.PerDuration("device_register_ip", 10, time.Hour)
 	polRefreshIP := ratelimit.PerDuration("auth_refresh_ip", 30, time.Hour)
-	polOAuthIP := ratelimit.PerDuration("oauth_ip", 20, time.Hour)
+	polRegisterUserIP := ratelimit.PerDuration("auth_register_ip", 10, time.Hour)
+	polLoginIP := ratelimit.PerDuration("auth_login_ip", 30, time.Hour)
+	polEmailSendIP := ratelimit.PerDuration("auth_email_send_ip", 10, time.Hour)
+	polEmailCheckIP := ratelimit.PerDuration("auth_email_check_ip", 30, time.Hour)
 	polPublicReadIP := ratelimit.PerDuration("public_read_ip", 120, time.Minute)
 	polVoteDev := ratelimit.PerDuration("vote_device", 30, time.Hour)
 	polVoteIP := ratelimit.PerDuration("vote_ip", 100, time.Hour)
@@ -97,14 +105,22 @@ func New(
 			rl(middleware.RateLimitRule{Scope: middleware.ScopeIP, Policy: polRefreshIP}),
 			h.Auth.RefreshToken,
 		)
-		v1.GET("/auth/oauth/:provider/start",
-			rl(middleware.RateLimitRule{Scope: middleware.ScopeIP, Policy: polOAuthIP}),
-			h.Auth.OAuthStart,
+		v1.POST("/auth/logout",
+			rl(middleware.RateLimitRule{Scope: middleware.ScopeIP, Policy: polRefreshIP}),
+			h.Auth.Logout,
 		)
-		v1.POST("/auth/oauth/:provider/callback",
-			rl(middleware.RateLimitRule{Scope: middleware.ScopeIP, Policy: polOAuthIP}),
-			h.Auth.OAuthCallback,
-		)
+		flow := gin.WrapH(h.AuthFlow)
+		ipLimit := func(p ratelimit.Policy) gin.HandlerFunc {
+			return rl(middleware.RateLimitRule{Scope: middleware.ScopeIP, Policy: p})
+		}
+		v1.POST("/auth/register", ipLimit(polRegisterUserIP), flow)
+		v1.POST("/auth/login", ipLimit(polLoginIP), flow)
+		v1.GET("/auth/confirm", ipLimit(polEmailCheckIP), flow)
+		v1.POST("/auth/recover", ipLimit(polEmailSendIP), flow)
+		v1.GET("/auth/recover/end", ipLimit(polEmailCheckIP), flow)
+		v1.POST("/auth/recover/end", ipLimit(polEmailCheckIP), flow)
+		v1.POST("/auth/otp/request", ipLimit(polEmailSendIP), flow)
+		v1.POST("/auth/otp/verify", ipLimit(polEmailCheckIP), flow)
 		v1.DELETE("/me",
 			requireAnyAuth,
 			rl(middleware.RateLimitRule{Scope: middleware.ScopeSubject, Policy: polDeleteMe}),

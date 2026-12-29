@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -25,6 +26,17 @@ func NewAdminRepo(pool *pgxpool.Pool) *AdminRepo {
 
 func (r *AdminRepo) IsBanned(ctx context.Context, targetType string, targetID uuid.UUID) (bool, error) {
 	var banned bool
+	if targetType == "user" {
+		// auth_users.banned/banned_until decide for email accounts. Accounts
+		// without a row (old OAuth users) fall through to the bans table.
+		err := r.pool.QueryRow(ctx, `
+			SELECT banned = 1 AND (banned_until = 0 OR banned_until > EXTRACT(EPOCH FROM NOW()))
+			FROM auth_users WHERE user_id = $1
+		`, targetID).Scan(&banned)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return banned, mapPGError(err)
+		}
+	}
 	err := r.pool.QueryRow(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM bans
@@ -51,6 +63,17 @@ func (r *AdminRepo) CreateBan(ctx context.Context, b user.Ban, audit *user.Audit
 	`, b.TargetType, b.TargetID, b.Reason, b.BannedByUserID, b.ExpiresAt).Scan(&b.ID, &b.CreatedAt)
 	if err != nil {
 		return user.Ban{}, mapPGError(err)
+	}
+
+	if b.TargetType == "user" {
+		var until int64 // 0 = permanent
+		if b.ExpiresAt != nil {
+			until = b.ExpiresAt.Unix()
+		}
+		if _, err := tx.Exec(ctx, `UPDATE auth_users SET banned = 1, banned_until = $2, updated_at = NOW()
+			WHERE user_id = $1`, b.TargetID, until); err != nil {
+			return user.Ban{}, mapPGError(err)
+		}
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -83,6 +106,12 @@ func (r *AdminRepo) RevokeBan(ctx context.Context, targetType string, targetID u
 		WHERE target_type = $1 AND target_id = $2 AND revoked_at IS NULL
 	`, targetType, targetID); err != nil {
 		return mapPGError(err)
+	}
+	if targetType == "user" {
+		if _, err := tx.Exec(ctx, `UPDATE auth_users SET banned = 0, banned_until = 0, updated_at = NOW()
+			WHERE user_id = $1`, targetID); err != nil {
+			return mapPGError(err)
+		}
 	}
 	if err := insertAuditTx(ctx, tx, audit); err != nil {
 		return err
@@ -320,4 +349,4 @@ func insertAuditTx(ctx context.Context, tx pgx.Tx, a user.AuditLog) error {
 		VALUES ($1, $2, $3, $4, $5)
 	`, a.ActorUserID, a.Action, a.TargetType, a.TargetID, b)
 	return mapPGError(err)
-}
+}

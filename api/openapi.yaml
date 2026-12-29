@@ -98,26 +98,129 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AuthTokenResponse' }
         '401': { description: Invalid, expired, or reused token }
-  /v1/auth/oauth/{provider}/start:
-    get:
-      summary: Start Google or Apple OAuth flow
-      parameters:
-        - name: provider
-          in: path
-          required: true
-          schema: { type: string, enum: [google, apple] }
-      responses:
-        '200': { description: Nonce issued }
-  /v1/auth/oauth/{provider}/callback:
+  /v1/auth/register:
     post:
-      summary: Exchange Google/Apple ID token for verified_user session
-      parameters:
-        - name: provider
-          in: path
-          required: true
-          schema: { type: string, enum: [google, apple] }
+      summary: Create an account; emails a 6-digit code and a confirmation link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, confirm_password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+                confirm_password: { type: string }
       responses:
-        '200': { description: Authenticated }
+        '307': { description: "JSON status success or failure" }
+  /v1/auth/login:
+    post:
+      summary: Log in with password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: "AuthTokenResponse (access_token, refresh_token)" }
+        'default': { description: "Wrong password: JSON with status failure and no tokens" }
+        '307': { description: "Unconfirmed or locked: JSON with status failure" }
+        '403': { description: "BANNED" }
+  /v1/auth/otp/request:
+    post:
+      summary: Email a login code (same answer for any address)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string }
+      responses:
+        '200': { description: "Accepted" }
+        '415': { description: "Body must be JSON" }
+  /v1/auth/otp/verify:
+    post:
+      summary: Verify the code; confirms the email and logs in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email: { type: string }
+                code: { type: string }
+      responses:
+        '200': { description: "AuthTokenResponse (access_token, refresh_token)" }
+        '401': { description: "Invalid or expired code" }
+        '403': { description: "BANNED" }
+  /v1/auth/confirm:
+    get:
+      summary: Confirm by emailed link
+      parameters:
+        - { name: cnf, in: query, required: true, schema: { type: string } }
+      responses:
+        '307': { description: "JSON status" }
+  /v1/auth/recover:
+    post:
+      summary: Email a password reset link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string }
+      responses:
+        '307': { description: "JSON status" }
+  /v1/auth/recover/end:
+    get:
+      summary: Open a reset link
+      parameters:
+        - { name: token, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: "Reset form data" }
+    post:
+      summary: Set a new password; revokes all refresh tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password, confirm_password]
+              properties:
+                token: { type: string }
+                password: { type: string }
+                confirm_password: { type: string }
+      responses:
+        '307': { description: "JSON status" }
+  /v1/auth/logout:
+    post:
+      summary: Revoke this login's refresh tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        '204': { description: "Logged out" }
   /v1/me:
     delete:
       summary: Delete current anonymous device or user account and raw location data

@@ -1,0 +1,1 @@
+<!doctype html><html><body><h2>Your Bus Tracker code</h2><p style="font-size:24px"><strong>{{.otp}}</strong></p><p>It expires in 10 minutes. Do not share it.</p><p>If you did not request this, ignore this email.</p></body></html>

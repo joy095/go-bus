@@ -152,13 +152,94 @@ func (r *CatalogRepo) ListRoutes(ctx context.Context, status domain.Status, limi
 	return out, rows.Err()
 }
 
+// 1) internal/repository/postgres/catalog_repo.go
+// - In UpdateRoute: wrap in a transaction and update route_paths when len(rt.Path) >= 2.
+// - Add ListStopsByRouteStatus(ctx, routeID, status) and GetBusesByIDs(ctx, ids):
+
 func (r *CatalogRepo) UpdateRoute(ctx context.Context, rt route.Route) error {
-	_, err := r.pool.Exec(ctx, `
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `
 		UPDATE routes
 		SET code = $2, name = $3, normalized_name = $4, updated_at = NOW()
 		WHERE id = $1 AND deleted_at IS NULL
-	`, rt.ID, rt.Code, rt.Name, rt.NormalizedName)
-	return mapPGError(err)
+	`, rt.ID, rt.Code, rt.Name, rt.NormalizedName); err != nil {
+		return mapPGError(err)
+	}
+
+	if len(rt.Path) >= 2 {
+		wkt := coordsToLineStringWKT(rt.Path)
+		if _, err := tx.Exec(ctx, `
+			UPDATE route_paths
+			SET path = ST_GeogFromText($2), length_m = ST_Length(ST_GeogFromText($2))
+			WHERE route_id = $1
+		`, rt.ID, wkt); err != nil {
+			return mapPGError(err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *CatalogRepo) ListStopsByRouteStatus(ctx context.Context, routeID uuid.UUID, status domain.Status) ([]stop.Stop, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, route_id, name, normalized_name,
+		       ST_Y(location::geometry), ST_X(location::geometry),
+		       sequence_order, status, created_by_user_id, created_at, updated_at
+		FROM stops
+		WHERE route_id = $1 AND deleted_at IS NULL AND status = $2
+		ORDER BY sequence_order ASC, created_at DESC
+	`, routeID, string(status))
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+
+	var out []stop.Stop
+	for rows.Next() {
+		var s stop.Stop
+		if err := rows.Scan(
+			&s.ID, &s.RouteID, &s.Name, &s.NormalizedName,
+			&s.Lat, &s.Lng, &s.SequenceOrder, &s.Status,
+			&s.CreatedByUserID, &s.CreatedAt, &s.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (r *CatalogRepo) GetBusesByIDs(ctx context.Context, ids []uuid.UUID) ([]bus.Bus, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, route_id, label, normalized_label, status, quarantined,
+		       quarantine_reason, created_by_user_id, created_at, updated_at
+		FROM buses
+		WHERE id = ANY($1) AND deleted_at IS NULL AND status = 'active'
+	`, ids)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+
+	var out []bus.Bus
+	for rows.Next() {
+		var b bus.Bus
+		if err := rows.Scan(
+			&b.ID, &b.RouteID, &b.Label, &b.NormalizedLabel, &b.Status,
+			&b.Quarantined, &b.QuarantineReason, &b.CreatedByUserID, &b.CreatedAt, &b.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
 }
 
 func (r *CatalogRepo) IsPointNearRoute(ctx context.Context, routeID uuid.UUID, lat, lng, radiusM float64) (bool, error) {

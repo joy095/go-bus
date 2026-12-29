@@ -1,0 +1,1 @@
+<!doctype html><html><body><h2>Reset your Bus Tracker password</h2><p>Use this link to choose a new password:</p><p><a href="{{.recover_url}}">Reset password</a></p><p>If you did not request this, ignore this email.</p></body></html>

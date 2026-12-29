@@ -55,6 +55,10 @@ func TestProductionDefaultsRequireAttestation(t *testing.T) {
 	setValidBaseEnv(t)
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("WS_ORIGIN_PATTERNS", "app.bustracker.example")
+	t.Setenv("AUTH_ROOT_URL", "https://api.bustracker.example")
+	t.Setenv("SMTP_HOST", "smtp.example.com")
+	t.Setenv("SMTP_USERNAME", "mailer")
+	t.Setenv("SMTP_PASSWORD", "secret")
 
 	cfg, err := Load()
 	if err != nil {
@@ -63,4 +67,4 @@ func TestProductionDefaultsRequireAttestation(t *testing.T) {
 	if !cfg.Auth.RequireAttestation {
 		t.Fatal("expected REQUIRE_ATTESTATION=true by default in production")
 	}
-}
+}

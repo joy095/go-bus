@@ -1,19 +1,24 @@
 package dto
 
-import "time"
+import (
+	"time"
+
+	"github.com/bus-tracker/api/internal/domain"
+	"github.com/google/uuid"
+)
+
 
 type RegisterDeviceRequest struct {
-	AttestationProvider string `json:"attestation_provider" binding:"omitempty,oneof=none play_integrity app_attest"`
-	AttestationToken    string `json:"attestation_token" binding:"omitempty,max=8192"`
+	AttestationProvider  string `json:"attestation_provider" binding:"omitempty,oneof=none play_integrity app_attest"`
+	AttestationToken     string `json:"attestation_token" binding:"omitempty,max=8192"`
+	AttestationChallenge string `json:"attestation_challenge" binding:"omitempty,max=256"`
+	AttestationKeyID     string `json:"attestation_key_id" binding:"omitempty,max=512"`
 }
 
 type RefreshTokenRequest struct {
 	RefreshToken string `json:"refresh_token" binding:"required,min=16,max=512"`
 }
 
-type OAuthCallbackRequest struct {
-	IDToken string `json:"id_token" binding:"required,min=16,max=8192"`
-}
 
 type LineStringInput struct {
 	Type        string      `json:"type" binding:"required,eq=LineString"`
@@ -26,9 +31,11 @@ type CreateRouteRequest struct {
 	Path LineStringInput `json:"path" binding:"required"`
 }
 
+
 type UpdateRouteRequest struct {
-	Code string `json:"code" binding:"required,min=1,max=32"`
-	Name string `json:"name" binding:"required,min=2,max=120"`
+	Code string           `json:"code" binding:"required,min=1,max=32"`
+	Name string           `json:"name" binding:"required,min=2,max=120"`
+	Path *LineStringInput `json:"path,omitempty"`
 }
 
 type CreateStopRequest struct {
@@ -85,3 +92,14 @@ type BanDeviceRequest struct {
 type QuarantineBusRequest struct {
 	Reason string `json:"reason" binding:"required,min=3,max=500"`
 }
+
+// internal/transport/http/dto/responses.go
+// Add `CreatedByUserID *uuid.UUID \`json:"created_by_user_id,omitempty"\`` to StopResponse, RouteResponse, BusResponse
+// populated via:
+func pendingOwner(status domain.Status, owner uuid.UUID) *uuid.UUID {
+	if status != domain.StatusPending || owner == uuid.Nil {
+		return nil
+	}
+	id := owner
+	return &id
+}

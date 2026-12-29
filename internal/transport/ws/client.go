@@ -329,7 +329,12 @@ func (c *Client) handleLocationReport(msg InboundMessage) {
 	})
 }
 
+// Allow topic "live" without requiring a UUID:
+
 func buildTopic(kind, id string) (string, error) {
+	if kind == "live" {
+		return "live", nil
+	}
 	if kind != "bus" && kind != "route" {
 		return "", fmt.Errorf("invalid topic kind")
 	}

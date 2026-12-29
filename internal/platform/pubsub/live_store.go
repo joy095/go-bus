@@ -2,6 +2,7 @@ package pubsub
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 type LivePositionStore interface {
 	Set(ctx context.Context, pos location.PublishedPosition, ttl time.Duration) error
 	Get(ctx context.Context, busID uuid.UUID) (location.PublishedPosition, error)
+	ListAll(ctx context.Context) ([]location.PublishedPosition, error)
 	Delete(ctx context.Context, busID uuid.UUID) error
 }
 
@@ -46,6 +48,23 @@ func (s *MemoryLivePositionStore) Get(_ context.Context, busID uuid.UUID) (locat
 		return location.PublishedPosition{}, domain.ErrNotFound
 	}
 	return e.pos, nil
+}
+
+func (s *MemoryLivePositionStore) ListAll(_ context.Context) ([]location.PublishedPosition, error) {
+	now := time.Now()
+	s.mu.RLock()
+	out := make([]location.PublishedPosition, 0, len(s.entries))
+	for _, e := range s.entries {
+		if !now.After(e.expiresAt) {
+			out = append(out, e.pos)
+		}
+	}
+	s.mu.RUnlock()
+
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+	})
+	return out, nil
 }
 
 func (s *MemoryLivePositionStore) Delete(_ context.Context, busID uuid.UUID) error {

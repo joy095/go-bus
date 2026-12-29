@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bus-tracker/api/internal/domain/device"
+	"github.com/bus-tracker/api/internal/domain/location"
 	"github.com/bus-tracker/api/internal/platform/metrics"
 )
 
@@ -16,6 +17,13 @@ type PartitionManager interface {
 
 type TierCounter interface {
 	CountByTier(ctx context.Context) (map[device.Tier]int64, error)
+}
+
+type GeoBBox struct {
+	MinLat float64
+	MaxLat float64
+	MinLng float64
+	MaxLng float64
 }
 
 type MaintenanceWorker struct {
@@ -40,6 +48,27 @@ func NewMaintenanceWorker(
 		metrics:       m,
 		log:           log,
 	}
+}
+
+func (s *LocationService) ListLivePositions(ctx context.Context, bbox *GeoBBox, limit int) ([]location.PublishedPosition, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	all, err := s.liveStore.ListAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]location.PublishedPosition, 0, min(limit, len(all)))
+	for _, pos := range all {
+		if bbox != nil && (pos.Lat < bbox.MinLat || pos.Lat > bbox.MaxLat || pos.Lng < bbox.MinLng || pos.Lng > bbox.MaxLng) {
+			continue
+		}
+		out = append(out, pos)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 // Run executes partition management, raw report purging, and tier-metric updates until ctx is canceled.
